@@ -5,8 +5,8 @@ let r
 if(!localLab&&location.protocol==='https:'&&typeof directCollect==='function'){
  try{r=await directCollect(id,name)}catch{}
 }
-const usable=(k,x)=>!x?.error&&!x?.cached&&Array.isArray(x?.value)&&(k==='lift'?x.complete===true&&x.from&&x.to:x.value.length>0)
-const required=['price','index','report','peers','notice','margin','pledge','goodwill','lift','lhb']
+const usable=(k,x)=>!x?.error&&!x?.cached&&Array.isArray(x?.value)&&(k==='lift'?x.complete===true&&x.from&&x.to:(k==='holderChg'||k==='calendar')?x.complete===true:x.value.length>0)
+const required=['price','index','report','peers','notice','news','calendar','holderChg','predict','margin','pledge','goodwill','lift','lhb','flow','sector']
 if(!r||required.some(k=>!usable(k,r.items[k]))){
  try{
   const res=await fetch(apiUrl('/study/'+id),{signal:AbortSignal.timeout(16000),redirect:'error'})
@@ -107,7 +107,9 @@ function summarize(study){
  (i.margin?.value?.length?'<p>两融杠杆资金（'+esc(i.margin.value[0].date)+'）：融资余额 '+fmt(i.margin.value[0].bal)+' 亿元 · 该日融资净买入 '+(i.margin.value[0].net>=0?'+':'')+fmt(i.margin.value[0].net)+' 万元（近 3 日累计 '+(i.margin.value.length===3&&i.margin.value.every(x=>Number.isFinite(x.net))?fmt(i.margin.value.reduce((s,x)=>s+x.net,0))+' 万元':'待核')+'）。</p>':'')+
  (!main&&i.extra?.value?'<p>新浪资金净额 '+fmt(i.extra.value[0].net)+' 万元，来源未标交易日，不参与背离判断。'+val('extra','新浪财经')+'</p>':'')+
  '<p class="muted">'+val('sector','东方财富行业')+'　'+val('flow','东方财富个股')+'　'+val('index','腾讯指数')+'　'+val('price',i.price?.provider||'腾讯日线')+'</p>'+
- '<div class="grid"><div><h2>近期公告</h2>'+events(notices)+'<small>'+val('notice','东方财富公告')+'</small></div><aside><h2>相关新闻</h2><small>仅作线索，不计入财务或交易判断</small>'+events(news)+'<small>'+val('news','新浪财经')+'</small></aside></div><p class="muted">采集时间均为北京时间 · 证券目录 '+archive.stamp+' · 缺失字段为 —</p><h2>行为提醒</h2><p>不追高，不摊平亏损，不将短线失败转成长期投资。</p></div></details>'
+ (i.calendar?.value?.length?'<p class="muted">财报预约：'+esc(i.calendar.value[0].period||'')+' '+esc(i.calendar.value[0].type||'')+' 预计 '+esc(i.calendar.value[0].date)+' 披露（'+val('calendar','东方财富预约表')+'）</p>':'')+
+ (i.predict?.value?.length?'<p class="muted">公司业绩预告（非机构一致预期）：'+esc(i.predict.value[0].period||'')+' '+esc(i.predict.value[0].type||'')+(Number.isFinite(i.predict.value[0].ampLo)?'，同比 '+fmt(i.predict.value[0].ampLo)+'%–'+fmt(i.predict.value[0].ampHi)+'%':'')+'（'+esc(i.predict.value[0].date||'')+' 披露）</p>':'')+
+ '<div class="grid"><div><h2>近期公告</h2>'+events(notices)+'<small>'+val('notice','东方财富公告')+'</small></div><aside><h2>相关新闻</h2><small>仅作线索与风险复核，不作买卖依据</small>'+events(news)+'<small>'+val('news','公开新闻')+'</small></aside></div><p class="muted">采集时间均为北京时间 · 证券目录 '+archive.stamp+' · 缺失字段为 —</p><h2>行为提醒</h2><p>不追高，不摊平亏损，不将短线失败转成长期投资。</p></div></details>'
 }
 function present(study){
  if(study){current=study.id;historyURL(current)}
@@ -220,7 +222,24 @@ async function directCollect(id,name){
   get('lhb','https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,EXPLAIN,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,DEAL_NET_RATIO&filter=(SECURITY_CODE%3D%22'+id+'%22)&sortColumns=TRADE_DATE&sortTypes=-1&pageSize=3',async(u,m)=>
    ((await _dJson(u,m)).result?.data||[]).filter(r=>r.SECURITY_CODE===id&&validD(r.TRADE_DATE?.slice(0,10))).map(r=>({date:r.TRADE_DATE.slice(0,10),explain:r.EXPLAIN||'',net:num(r.BILLBOARD_NET_AMT)!=null?r.BILLBOARD_NET_AMT/10000:null})),1600),
   get('margin','https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RZRQ_GGMX&columns=SCODE,DATE,RZYE,RZJME&filter=(SCODE%3D%22'+id+'%22)&sortColumns=DATE&sortTypes=-1&pageSize=3',async(u,m)=>
-   ((await _dJson(u,m)).result?.data||[]).filter(r=>r.SCODE===id&&r.DATE).map(r=>({date:r.DATE.slice(0,10),bal:num(r.RZYE)!=null?+(r.RZYE/1e8).toFixed(2):null,net:num(r.RZJME)!=null?+(r.RZJME/1e4).toFixed(1):null})),1600)
+   ((await _dJson(u,m)).result?.data||[]).filter(r=>r.SCODE===id&&r.DATE).map(r=>({date:r.DATE.slice(0,10),bal:num(r.RZYE)!=null?+(r.RZYE/1e8).toFixed(2):null,net:num(r.RZJME)!=null?+(r.RZJME/1e4).toFixed(1):null})),1600),
+  (async()=>{
+   const url='https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_PUBLIC_BS_APPOIN&columns=SECURITY_CODE,REPORT_DATE,APPOINT_PUBLISH_DATE,FIRST_APPOINT_DATE,ACTUAL_PUBLISH_DATE,REPORT_TYPE_NAME&filter=(SECURITY_CODE%3D%22'+id+'%22)&sortColumns=REPORT_DATE&sortTypes=-1&pageSize=4'
+   try{
+    const rows=(await _dJson(url,1800)).result?.data
+    if(!Array.isArray(rows))throw Error()
+    const value=rows.filter(r=>r.SECURITY_CODE===id).map(r=>{
+     const d=(r.ACTUAL_PUBLISH_DATE||r.APPOINT_PUBLISH_DATE||r.FIRST_APPOINT_DATE||'').slice(0,10)
+     return /^20\d\d-\d\d-\d\d$/.test(d)?{date:d,period:(r.REPORT_DATE||'').slice(0,10),type:r.REPORT_TYPE_NAME||'',actual:Boolean(r.ACTUAL_PUBLISH_DATE)}:null
+    }).filter(Boolean).sort((a,b)=>a.date.localeCompare(b.date))
+    res.items.calendar={time:new Date().toISOString(),url,complete:true,value}
+   }catch{res.items.calendar={error:'财报预约待核'}}
+  })(),
+  get('predict','https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_PUBLIC_OP_NEWPREDICT&columns=SECURITY_CODE,REPORT_DATE,NOTICE_DATE,PREDICT_TYPE,PREDICT_AMT_LOWER,PREDICT_AMT_UPPER,ADD_AMP_LOWER,ADD_AMP_UPPER&filter=(SECURITY_CODE%3D%22'+id+'%22)&sortColumns=NOTICE_DATE&sortTypes=-1&pageSize=6',async(u,m)=>
+   ((await _dJson(u,m)).result?.data||[]).filter(r=>r.SECURITY_CODE===id&&validD(r.NOTICE_DATE?.slice(0,10))).map(r=>({
+    date:r.NOTICE_DATE.slice(0,10),period:(r.REPORT_DATE||'').slice(0,10),type:r.PREDICT_TYPE||'',
+    amtLo:num(r.PREDICT_AMT_LOWER),amtHi:num(r.PREDICT_AMT_UPPER),ampLo:num(r.ADD_AMP_LOWER),ampHi:num(r.ADD_AMP_UPPER)
+   })),1800)
  ])
 
  return res
@@ -229,14 +248,25 @@ async function directGlobalStudy(market,rawCode){
  const isHK=market==='hk'
  const clean=isHK?rawCode.replace(/^0+/,'').padStart(5,'0'):rawCode.toUpperCase().replace(/[^A-Z0-9.]/g,'')
  const base=isHK?clean:clean.split('.')[0]
- const kSym=isHK?'hk'+clean:'us'+clean
- const kJson=await _dJson('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+encodeURIComponent(kSym)+',day,,,300,qfq',2600)
- const kd=kJson.data?.[kSym],rawBars=kd?.qfqday||kd?.day||[],a=kd?.qt?.[kSym]
- if(!a||!rawBars.length||String(a[2]).split('.')[0]!==base)throw Error('行情待核')
+ let kSym=isHK?'hk'+clean:'us'+clean
+ let kJson=await _dJson('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+encodeURIComponent(kSym)+',day,,,300,qfq',2600)
+ let kd=kJson.data?.[kSym],rawBars=kd?.qfqday||kd?.day||[],a=kd?.qt?.[kSym]
+ if(!a||String(a[2]).split('.')[0]!==base)throw Error('行情待核')
+ // 美股裸代码（如 NVDA）可能仅返回 1–2 根日线，自动用返回的完整交易所后缀（如 NVDA.OQ）重拉一次 300 根
+ if(!isHK&&rawBars.length<30&&typeof a[2]==='string'&&a[2].includes('.')&&a[2].split('.')[0]===base){
+  const fullSym='us'+a[2]
+  if(fullSym!==kSym){
+   const kJson2=await _dJson('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+encodeURIComponent(fullSym)+',day,,,300,qfq',2600)
+   const kd2=kJson2.data?.[fullSym],bars2=kd2?.qfqday||kd2?.day||[],a2=kd2?.qt?.[fullSym]
+   if(a2&&bars2.length>rawBars.length){kSym=fullSym;kd=kd2;rawBars=bars2;a=a2}
+  }
+ }
+ if(!rawBars.length)throw Error('行情待核')
  const name=a[1]||base,fullCode=a[2],price=Number(a[3]),prevClose=Number(a[4]),pct=a[32]?Number(a[32]):null
  if(!(price>0&&Number.isFinite(price)))throw Error('价格待核')
  const bars=rawBars.map(([date,o,c,h,l,v])=>{const [open,close,high,low,vol]=[o,c,h,l,v].map(Number);return /^20\d\d-\d\d-\d\d$/.test(date)&&[open,close,high,low].every(Number.isFinite)&&low>0&&low<=Math.min(open,close)&&high>=Math.max(open,close)?{date,open,close,high,low,volume:Number.isFinite(vol)?vol:0}:null}).filter(Boolean)
  if(!bars.length||bars.some((x,j)=>j&&x.date<=bars[j-1].date))throw Error('历史价格待核')
+ if(!isHK&&bars.length<30)throw Error('美股历史日线不足')
  const pe=Number(a[39]),pb=Number(a[46]),cap=Number(a[45])
  return {market,id:base,symbol:fullCode,name,currency:isHK?'HKD':'USD',price,prevClose:Number.isFinite(prevClose)?prevClose:null,pct:Number.isFinite(pct)?pct:null,pe:Number.isFinite(pe)&&pe!==0?pe:null,pb:Number.isFinite(pb)&&pb>0?pb:null,cap:Number.isFinite(cap)&&cap>0?cap:null,time:(a[30]||'').slice(0,19),bars}
 }
@@ -248,7 +278,7 @@ async function studyGlobal(market,code){
  window.scrollTo(0,0)
  $('stockSearch').value=code.split('.')[0]
  $('publicSearchResponse').replaceChildren()
- errorBox.textContent='正在拉取 '+(market==='hk'?'港股':'美股')+' '+code+' 的实时行情与 300 日 K 线…'
+ errorBox.textContent='正在拉取 '+(market==='hk'?'港股':'美股')+' '+code+' 的实时行情与历史日线…'
  try{
   let g
   try{g=await directGlobalStudy(market,code)}catch{
@@ -262,26 +292,27 @@ async function studyGlobal(market,code){
   const bars=g.bars||[],closes=bars.map(x=>x.close),n=bars.length
   const sma=k=>n>=k?closes.slice(-k).reduce((a,b)=>a+b,0)/k:null
   const ma5=sma(5),ma20=sma(20),ma60=sma(60)
-  const w60=bars.slice(-60),hi60=w60.length?Math.max(...w60.map(x=>x.high)):g.price,lo60=w60.length?Math.min(...w60.map(x=>x.low)):g.price
-  const pos60=hi60>lo60?((g.price-lo60)/(hi60-lo60)*100):50
-  const w20=bars.slice(-20),hi20=w20.length?Math.max(...w20.map(x=>x.high)):g.price,lo20=w20.length?Math.min(...w20.map(x=>x.low)):g.price
+  const w60=n>=60?bars.slice(-60):[],hi60=w60.length?Math.max(...w60.map(x=>x.high)):null,lo60=w60.length?Math.min(...w60.map(x=>x.low)):null
+  const pos60=w60.length&&hi60>lo60?((g.price-lo60)/(hi60-lo60)*100):null
+  const w20=n>=20?bars.slice(-20):[],hi20=w20.length?Math.max(...w20.map(x=>x.high)):null,lo20=w20.length?Math.min(...w20.map(x=>x.low)):null
   let atr=null
-  if(bars.length>=21){
+  if(bars.length>=15){
+   const win=Math.min(20,bars.length-1)
    let sum=0
-   for(let j=bars.length-20;j<bars.length;j++){
+   for(let j=bars.length-win;j<bars.length;j++){
     const b=bars[j],pc=bars[j-1].close
     sum+=Math.max(b.high-b.low,Math.abs(b.high-pc),Math.abs(b.low-pc))
    }
-   atr=sum/20
+   atr=sum/win
   }
   let peak=0,maxDD=0
   for(const c of closes){if(c>peak)peak=c;if(peak>0)maxDD=Math.max(maxDD,(peak-c)/peak*100)}
   const bull=ma20&&ma60&&g.price>=ma20&&ma20>=ma60
   const pullback=ma20&&ma60&&g.price<ma20&&g.price>=ma60
   const verdict=!ma60?'均线样本不足':bull?'多头趋势 · 顺势跟踪':pullback?'多头回踩 · 等重新站稳20日线':'弱势防守 · 不追高不接飞刀'
-  const tone=bull?'tone-green':pullback?'tone-yellow':'tone-red'
+  const tone=!ma60?'tone-yellow':bull?'tone-green':pullback?'tone-yellow':'tone-red'
   const sup=ma20?Math.min(ma20,g.price*0.985):lo20
-  const stop=atr?Math.max(0.01,g.price-2*atr):lo20*0.97
+  const stop=atr?Math.max(0.01,g.price-2*atr):(lo20?lo20*0.97:null)
   const unit=g.currency==='HKD'?'港元':'美元'
   const mktName=market==='hk'?'港股':'美股'
   // SVG 趋势图（最近 120 根）
@@ -301,9 +332,10 @@ async function studyGlobal(market,code){
    }).filter(Boolean).join('')
    svgHtml='<section class="shchart94" style="margin-top:14px"><div class="shc-head94"><b>'+esc(g.name)+' · 近 '+pts.length+' 日走势</b><small class="muted">收盘价与 20 日均线</small></div><svg viewBox="0 0 '+W+' '+H+'" class="shc-svg94"><path d="'+m20Path+'" fill="none" stroke="#b4741c" stroke-width="1.6"/><path d="'+dPath+'" fill="none" stroke="#15191d" stroke-width="2.1"/><circle cx="'+X(pts.length-1)+'" cy="'+Y(pts.at(-1).close)+'" r="4" fill="'+(bull?'#0d7a52':'#b03027')+'"/></svg><div class="shc-foot94"><span>'+esc(pts[0].date)+'</span><span>— 收盘 · <i style="color:#b4741c">— 20日线</i></span><span>'+esc(pts.at(-1).date)+'</span></div></section>'
   }
+  const pos60Txt=pos60!=null?'近 60 日区间分位 '+fmt(pos60)+'%（低位 &lt;30%，高位 &gt;75%）':'近 60 日区间分位样本不足（仅 '+n+' 根日线）'
   $('analysis').innerHTML='<div class="global-study94"><div class="ticker09"><span>'+esc(g.name)+' '+esc(g.id)+' <span class="badge-mini">'+mktName+' · '+esc(g.symbol)+'</span></span><small>'+esc(g.time||'时间待核')+' · '+fmt(g.price)+' '+unit+'（'+(g.pct>=0?'+':'')+fmt(g.pct)+'%）</small></div>'+
-   '<div class="verdict09 '+tone+'"><div class="verdict-top"><small>'+mktName+'趋势与风控研判</small><span class="grade-pill">'+verdict+'</span></div><h1>'+fmt(g.price)+' '+unit+' <small style="font-size:15px;font-weight:500">'+(g.pct>=0?'+':'')+fmt(g.pct)+'%</small></h1><p>近 60 日区间分位 '+fmt(pos60)+'%（低位 &lt;30%，高位 &gt;75%）；最近 '+n+' 根日线最大回撤 '+fmt(maxDD)+'%。'+([20,60].map((n,j)=>{const m=[ma20,ma60][j];return m?'价格'+(g.price>m?'高于':g.price<m?'低于':'等于')+n+' 日均线。':n+' 日均线样本不足。'}).join(''))+'</p><p class="gap-note">边界说明：港/美股仅提供实时行情、300 日 K 线趋势、支撑压力位与 ATR 止损风控，不套用 A 股财报排雷和涨跌停规则。</p></div>'+
-   '<div class="kv94"><div><span>5日 / 20日均线</span><b>'+(ma5?fmt(ma5):'—')+' / '+(ma20?fmt(ma20):'—')+'</b></div><div><span>60日均线</span><b>'+(ma60?fmt(ma60):'—')+'</b></div><div><span>参考支撑 / 止损</span><b>'+fmt(sup)+' / '+fmt(stop)+'</b></div><div><span>20日压力 / PE</span><b>'+fmt(hi20)+' / '+(g.pe?fmt(g.pe)+'倍':'—')+'</b></div></div>'+
+   '<div class="verdict09 '+tone+'"><div class="verdict-top"><small>'+mktName+'趋势与风控研判</small><span class="grade-pill">'+verdict+'</span></div><h1>'+fmt(g.price)+' '+unit+' <small style="font-size:15px;font-weight:500">'+(g.pct>=0?'+':'')+fmt(g.pct)+'%</small></h1><p>'+pos60Txt+'；最近 '+n+' 根日线最大回撤 '+fmt(maxDD)+'%。'+([20,60].map((k,j)=>{const m=[ma20,ma60][j];return m?'价格'+(g.price>m?'高于':g.price<m?'低于':'等于')+k+' 日均线。':k+' 日均线样本不足。'}).join(''))+'</p><p class="gap-note">边界说明：港/美股仅提供实时行情、已核 '+n+' 根日线趋势、支撑压力位与 ATR 止损风控，不套用 A 股财报排雷和涨跌停规则。</p></div>'+
+   '<div class="kv94"><div><span>5日 / 20日均线</span><b>'+(ma5?fmt(ma5):'—')+' / '+(ma20?fmt(ma20):'—')+'</b></div><div><span>60日均线</span><b>'+(ma60?fmt(ma60):'—')+'</b></div><div><span>参考支撑 / 止损</span><b>'+(sup?fmt(sup):'样本不足')+' / '+(stop?fmt(stop):'样本不足')+'</b></div><div><span>20日压力 / PE</span><b>'+(hi20?fmt(hi20):'—')+' / '+(g.pe?fmt(g.pe)+'倍':'—')+'</b></div></div>'+
    svgHtml+'</div>'
   $('research').classList.add('combined')
  }catch{
